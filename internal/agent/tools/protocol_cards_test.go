@@ -155,3 +155,18 @@ func TestParseProtocolCardSkipsUnstampedOrFailed(t *testing.T) {
 		}
 	}
 }
+
+func TestProtocolCardsReportsMatchedBeforeLimit(t *testing.T) {
+	tool, _ := newProtocolCardsFixture()
+	res, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"knowledge_base_id":"kb-1","limit":1}`))
+	if err != nil || !res.Success {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if res.Data["matched"] != 3 || res.Data["shown"] != 1 || res.Data["total"] != 3 {
+		t.Fatalf("counts = %+v", res.Data)
+	}
+	if !strings.Contains(res.Output, `matched="3" shown="1"`) {
+		t.Fatalf("output = %s", res.Output)
+	}
+}

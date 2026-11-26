@@ -116,6 +116,41 @@ KEY_TERMS = (
     "研究中心", "中心数", "给药方案", "剂量组",
 )
 
+VERSION_RE = re.compile(r"(?i)(?:^|[^a-z0-9])v(?:ersion|er)?\.?\s*([0-9]+(?:\.[0-9]+)*)")
+DATE_RE = re.compile(r"(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})")
+
+
+def normalize_version(raw: Any, file_name: str, title: str) -> str | None:
+    """Prefer the version in the file name; a model's free-form version is
+    often a stray letter ("b") or a filename suffix. Only a version-shaped
+    model value is kept as a fallback."""
+    for text in (file_name or "", title or ""):
+        match = VERSION_RE.search(text)
+        if match:
+            return "V" + match.group(1)
+    if raw:
+        value = str(raw).strip()
+        # An 8-digit date (20171128) is not a version. Same for a bare year.
+        if re.fullmatch(r"(?:19|20)\d{6}", value) or re.fullmatch(r"(?:19|20)\d{2}", value):
+            return None
+        if re.fullmatch(r"(?i)v?\d+(?:\.\d+)*", value):
+            return value if value.lower().startswith("v") else "V" + value
+    return None
+
+
+def normalize_version_date(raw: Any, file_name: str, title: str) -> str | None:
+    if raw:
+        cleaned = re.sub(r"[./]", "-", str(raw).strip())[:10]
+        if re.fullmatch(r"20\d{2}-\d{2}-\d{2}", cleaned):
+            return cleaned
+    for text in (file_name or "", title or ""):
+        match = DATE_RE.search(text)
+        if match:
+            year, month, day = match.groups()
+            if 1 <= int(month) <= 12 and 1 <= int(day) <= 31:
+                return f"{year}-{month}-{day}"
+    return None
+
 
 def read_env() -> dict[str, str]:
     values: dict[str, str] = {}
@@ -293,7 +328,7 @@ def build_document_text(chunks: list[tuple[str, str]], max_chars: int) -> str:
     return "\n\n".join(text for _, text in chosen)[:max_chars]
 
 
-def call_model(model: ModelConfig, user_prompt: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def call_model(model: ModelConfig, user_prompt: str, timeout: int = 240) -> tuple[dict[str, Any], dict[str, Any]]:
     body = {
         "model": model.model_name,
         "messages": [
@@ -311,7 +346,7 @@ def call_model(model: ModelConfig, user_prompt: str) -> tuple[dict[str, Any], di
             "Content-Type": "application/json",
         },
         json=body,
-        timeout=180,
+        timeout=timeout,
     )
     if response.status_code != 200:
         raise RuntimeError(f"model HTTP {response.status_code}: {response.text[:300]}")
@@ -366,7 +401,7 @@ def as_number(value: Any, minimum: float, maximum: float) -> float | None:
     return number
 
 
-def normalize_card(raw: dict[str, Any]) -> dict[str, Any]:
+def normalize_card(raw: dict[str, Any], doc_file_name: str = "", doc_title: str = "") -> dict[str, Any]:
     card: dict[str, Any] = {}
     for key in CARD_KEYS:
         if key in ("card_phase_num", "card_sample_size", "card_centers", "card_confidence"):
@@ -379,6 +414,12 @@ def normalize_card(raw: dict[str, Any]) -> dict[str, Any]:
     version_date = card.get("card_version_date")
     if version_date:
         card["card_version_date"] = re.sub(r"[./]", "-", version_date)[:10]
+    card["card_version"] = normalize_version(
+        card.get("card_version"), doc_file_name, doc_title
+    )
+    card["card_version_date"] = normalize_version_date(
+        card.get("card_version_date"), doc_file_name, doc_title
+    )
     doc_type = card.get("card_doc_type")
     if doc_type and doc_type not in DOC_TYPES:
         if "摘要" in doc_type:
@@ -403,6 +444,28 @@ def normalize_card(raw: dict[str, Any]) -> dict[str, Any]:
     else:
         status = "failed"
     card["card_status"] = status
+    return card
+
+
+def normalize_existing_card(meta: dict[str, Any], doc: dict[str, Any]) -> dict[str, Any]:
+    """Re-apply deterministic version/date/status rules to an existing card
+    without another model call. Used to clean up stray version strings."""
+    card = dict(meta)
+    card["card_version"] = normalize_version(
+        meta.get("card_version"), doc.get("file_name", ""), doc.get("title", "")
+    )
+    card["card_version_date"] = normalize_version_date(
+        meta.get("card_version_date"), doc.get("file_name", ""), doc.get("title", "")
+    )
+    drug = card.get("card_drug")
+    indication = card.get("card_indication")
+    if drug and indication and (card.get("card_phase") or card.get("card_sample_size")
+                                or card.get("card_primary_endpoint")):
+        card["card_status"] = "ok"
+    elif drug or indication:
+        card["card_status"] = "low_quality"
+    else:
+        card["card_status"] = "failed"
     return card
 
 
@@ -488,9 +551,12 @@ def main() -> int:
                         help="override the gateway model name (same endpoint/key), e.g. qwen3.8-flash")
     parser.add_argument("--prompt-version", type=int, default=PROMPT_VERSION)
     parser.add_argument("--concurrency", type=int, default=2)
+    parser.add_argument("--timeout", type=int, default=240, help="per-model-call timeout in seconds")
     parser.add_argument("--max-chars", type=int, default=MAX_DOC_CHARS)
     parser.add_argument("--force", action="store_true", help="re-extract even when the card is current")
     parser.add_argument("--dry-run", action="store_true", help="print cards and write nothing")
+    parser.add_argument("--normalize-only", action="store_true",
+                        help="re-apply version/date/status rules to existing cards; no model calls")
     parser.add_argument("--all", action="store_true", help="process every matching document")
     args = parser.parse_args()
 
@@ -504,14 +570,36 @@ def main() -> int:
     if not docs:
         print("no documents matched", file=sys.stderr)
         return 1
+
+    if args.normalize_only:
+        updates = []
+        changed = 0
+        for doc in docs:
+            try:
+                meta = json.loads(doc.get("custom_metadata") or "{}")
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(meta, dict) or "card_prompt_version" not in meta:
+                continue
+            card = normalize_existing_card(meta, doc)
+            if card != meta:
+                changed += 1
+                if args.dry_run:
+                    print(doc["title"], json.dumps(card, ensure_ascii=False, sort_keys=True))
+                else:
+                    updates.append((doc["id"], card))
+        if not args.dry_run:
+            write_cards(env, updates)
+        print(f"normalized={changed} written={0 if args.dry_run else len(updates)}")
+        return 0
     print(f"documents={len(docs)} model={model.model_name} prompt={args.prompt_version} "
           f"dry_run={args.dry_run}", flush=True)
 
     def process(doc: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         chunks = load_chunks(env, doc["id"])
         prompt = build_prompt(doc, chunks)
-        raw, usage = call_model(model, prompt)
-        card = normalize_card(raw)
+        raw, usage = call_model(model, prompt, args.timeout)
+        card = normalize_card(raw, doc.get("file_name", ""), doc.get("title", ""))
         card["card_prompt_version"] = args.prompt_version
         card["card_source_hash"] = doc.get("file_hash") or ""
         card["card_model"] = model.model_name

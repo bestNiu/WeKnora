@@ -24,10 +24,11 @@ var protocolCardsTool = BaseTool{
 	description: "Query the structured protocol cards extracted from document metadata. " +
 		"Use it for cross-document filtering, counting and sorting by drug, target, indication, " +
 		"phase, sample size, centers, document type or version. Each card carries the doc:// handle " +
-		"that read_document accepts. Cards exist only for extracted documents: the result reports " +
-		"how many documents in scope have no card yet, and those must be checked with " +
-		"list_documents or search_knowledge. For the document's actual text or a field the card " +
-		"does not have, use read_document.",
+		"that read_document accepts. The result reports matched (all cards matching the filters) " +
+		"and shown (the subset returned because of limit); use matched for counts. Cards exist " +
+		"only for extracted documents: without_card counts documents in scope with no usable card, " +
+		"and those must be checked with list_documents or search_knowledge. For the document's " +
+		"actual text or a field the card does not have, use read_document.",
 	schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -204,6 +205,7 @@ func (t *ProtocolCardsTool) Execute(ctx context.Context, args json.RawMessage) (
 		cards = latestProtocolCards(cards)
 	}
 	sortProtocolCards(cards, input.Sort)
+	matched := len(cards)
 	limit := protocolCardsLimit(input.Limit)
 	if len(cards) > limit {
 		cards = cards[:limit]
@@ -211,11 +213,13 @@ func (t *ProtocolCardsTool) Execute(ctx context.Context, args json.RawMessage) (
 
 	return &types.ToolResult{
 		Success: true,
-		Output:  renderProtocolCards(cards, len(rows), withoutCard, input),
+		Output:  renderProtocolCards(cards, matched, len(rows), withoutCard, input),
 		Data: map[string]interface{}{
 			"display_type": "protocol_cards",
 			"cards":        cards,
-			"total":        len(cards),
+			"matched":      matched,
+			"shown":        len(cards),
+			"total":        matched,
 			"documents":    total,
 			"without_card": withoutCard,
 			"limit":        limit,
@@ -477,10 +481,12 @@ func protocolCardFilters(input ProtocolCardsInput) string {
 	return strings.Join(parts, "; ")
 }
 
-func renderProtocolCards(cards []protocolCard, documents, withoutCard int, input ProtocolCardsInput) string {
+func renderProtocolCards(
+	cards []protocolCard, matched, documents, withoutCard int, input ProtocolCardsInput,
+) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<protocol_cards total=\"%d\" documents=\"%d\" without_card=\"%d\"",
-		len(cards), documents, withoutCard)
+	fmt.Fprintf(&b, "<protocol_cards matched=\"%d\" shown=\"%d\" documents=\"%d\" without_card=\"%d\"",
+		matched, len(cards), documents, withoutCard)
 	if filters := protocolCardFilters(input); filters != "" {
 		fmt.Fprintf(&b, " filters=\"%s\"", xmlEscape(filters))
 	}
