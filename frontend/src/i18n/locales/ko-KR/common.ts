@@ -58,6 +58,7 @@ export default {
     multiKbSearch: '크로스 KB 검색',
     searchKnowledge: '지식베이스 검색',
     readDocument: '문서 읽기',
+    protocolCards: '프로토콜 요점 필터',
     listDocuments: '문서 목록 보기',
     knowledgeSearch: '지식베이스 검색',
     grepChunks: '텍스트 패턴 검색',

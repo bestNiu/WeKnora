@@ -59,6 +59,7 @@ export default {
     searchKnowledge: '检索知识库',
     readDocument: '阅读文档',
     listDocuments: '浏览文档列表',
+    protocolCards: '筛选方案要点',
     knowledgeSearch: '知识库搜索',
     grepChunks: '搜索关键词',
     getChunkDetail: '获取片段详情',

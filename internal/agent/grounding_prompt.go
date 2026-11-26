@@ -34,7 +34,7 @@ func formatGroundingGuidance(names []string) string {
 	var kbTools []string
 	for _, name := range []string{
 		tools.ToolSearchKnowledge, tools.ToolReadDocument, tools.ToolListDocuments,
-		tools.ToolWikiSearch, tools.ToolWikiReadPage, tools.ToolQueryKnowledgeGraph,
+		tools.ToolProtocolCards, tools.ToolWikiSearch, tools.ToolWikiReadPage, tools.ToolQueryKnowledgeGraph,
 		tools.ToolDataSchema, tools.ToolDataAnalysis, tools.ToolDatabaseQuery,
 	} {
 		if slices.Contains(names, name) {

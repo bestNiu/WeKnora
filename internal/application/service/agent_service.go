@@ -1515,6 +1515,8 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets)
 		case tools.ToolListDocuments:
 			toolToRegister = tools.NewListDocumentsTool(s.knowledgeService, config.SearchTargets)
+		case tools.ToolProtocolCards:
+			toolToRegister = tools.NewProtocolCardsTool(s.knowledgeService, config.SearchTargets)
 		case tools.ToolQueryKnowledgeGraph:
 			var chunkRepo interfaces.ChunkRepository
 			if s.chunkService != nil {

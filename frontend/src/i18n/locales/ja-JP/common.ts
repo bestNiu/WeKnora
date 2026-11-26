@@ -644,6 +644,7 @@ export default {
     multiKbSearch: 'ナレッジベース横断検索',
     searchKnowledge: 'ナレッジベースを検索',
     readDocument: 'ドキュメントを読む',
+    protocolCards: 'プロトコル要点を絞り込む',
     listDocuments: 'ドキュメント一覧',
     knowledgeSearch: 'ナレッジベース検索',
     grepChunks: 'テキストパターン検索',

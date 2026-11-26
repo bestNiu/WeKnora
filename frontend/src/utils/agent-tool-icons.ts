@@ -29,7 +29,7 @@ export function getAgentToolIconName(
   if (toolName === 'web_search' || toolName === 'web_fetch') {
     return 'internet'
   }
-  if (toolName === 'read_document' || toolName === 'list_documents') {
+  if (toolName === 'read_document' || toolName === 'list_documents' || toolName === 'protocol_cards') {
     return 'file-search'
   }
   // Retired names still present in stored chat history

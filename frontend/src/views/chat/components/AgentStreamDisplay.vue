@@ -918,6 +918,7 @@ const TOOL_NAME_KEYS: Record<string, string> = {
   search_knowledge: 'agentStream.tools.searchKnowledge',
   read_document: 'agentStream.tools.readDocument',
   list_documents: 'agentStream.tools.listDocuments',
+  protocol_cards: 'agentStream.tools.protocolCards',
   // Retired names still present in stored chat history
   knowledge_search: 'agentStream.tools.searchKnowledge',
   grep_chunks: 'agentStream.tools.grepChunks',

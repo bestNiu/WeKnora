@@ -16,6 +16,9 @@
     <!-- Document Info -->
     <DocumentInfo v-else-if="displayType === 'document_info'" :data="toolData as DocumentInfoData" />
 
+    <!-- Protocol Cards -->
+    <ProtocolCards v-else-if="displayType === 'protocol_cards'" :data="toolData as ProtocolCardsData" />
+
     <!-- Graph Query Results -->
     <GraphQueryResults v-else-if="displayType === 'graph_query_results'" :data="toolData as GraphQueryResultsData" />
 
@@ -139,6 +142,7 @@ import type {
   RelatedChunksData,
   KnowledgeBaseListData,
   DocumentInfoData,
+  ProtocolCardsData,
   GraphQueryResultsData,
   ThinkingData,
   PlanData,
@@ -159,6 +163,7 @@ import ChunkDetail from './tool-results/ChunkDetail.vue';
 import RelatedChunks from './tool-results/RelatedChunks.vue';
 import KnowledgeBaseList from './tool-results/KnowledgeBaseList.vue';
 import DocumentInfo from './tool-results/DocumentInfo.vue';
+import ProtocolCards from './tool-results/ProtocolCards.vue';
 import GraphQueryResults from './tool-results/GraphQueryResults.vue';
 import ThinkingDisplay from './tool-results/ThinkingDisplay.vue';
 import PlanDisplay from './tool-results/PlanDisplay.vue';

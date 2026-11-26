@@ -58,6 +58,7 @@ export default {
     multiKbSearch: '跨庫搜尋',
     searchKnowledge: '檢索知識庫',
     readDocument: '閱讀文件',
+    protocolCards: '篩選方案要點',
     listDocuments: '瀏覽文件清單',
     knowledgeSearch: '知識庫搜尋',
     grepChunks: '搜尋關鍵字',

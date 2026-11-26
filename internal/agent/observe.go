@@ -1139,6 +1139,7 @@ var kbToolNames = map[string]bool{
 	agenttools.ToolSearchKnowledge:     true,
 	agenttools.ToolReadDocument:        true,
 	agenttools.ToolListDocuments:       true,
+	agenttools.ToolProtocolCards:       true,
 	agenttools.ToolQueryKnowledgeGraph: true,
 	agenttools.ToolWikiSearch:          true,
 	agenttools.ToolWikiReadPage:        true,

@@ -58,6 +58,7 @@ export default {
     multiKbSearch: 'Кросс-КБ поиск',
     searchKnowledge: 'Поиск по базе знаний',
     readDocument: 'Чтение документа',
+    protocolCards: 'Фильтр карточек протоколов',
     listDocuments: 'Список документов',
     knowledgeSearch: 'Поиск по базе знаний',
     grepChunks: 'Поиск по текстовому шаблону',

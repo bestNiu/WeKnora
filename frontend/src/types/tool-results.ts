@@ -14,6 +14,7 @@ export type DisplayType =
     | 'related_chunks'
     | 'knowledge_base_list'
     | 'document_info'
+    | 'protocol_cards'
     | 'graph_query_results'
     | 'thinking'
     | 'plan'
@@ -155,6 +156,38 @@ export interface DocumentInfoData {
     page_size?: number;
     next_page?: number;
     knowledge_base_id?: string;
+}
+
+// Emitted by protocol_cards: structured clinical-protocol fields extracted
+// into each document's custom metadata.
+export interface ProtocolCardRow {
+    knowledge_id: string;
+    title: string;
+    drug?: string;
+    target?: string;
+    indication?: string;
+    phase?: string;
+    design?: string;
+    sample_size?: number;
+    sample_size_text?: string;
+    centers?: number;
+    primary_endpoint?: string;
+    version?: string;
+    version_date?: string;
+    doc_type?: string;
+    status?: string;
+    confidence?: number;
+    folder?: string;
+}
+
+export interface ProtocolCardsData {
+    display_type: 'protocol_cards';
+    cards: ProtocolCardRow[];
+    total: number;
+    documents: number;
+    without_card: number;
+    filters?: string;
+    limit?: number;
 }
 
 // Graph query results data

@@ -279,14 +279,27 @@ const listDocumentsScopeCap = 1000
 func (t *ListDocumentsTool) listScoped(
 	ctx context.Context, kbID, keyword, folder string, page, pageSize int,
 ) ([]*types.Knowledge, int64, error) {
-	tenantID := t.searchTargets.GetTenantIDForKB(kbID)
+	return listScopedKnowledge(ctx, t.knowledgeService, t.searchTargets, kbID, keyword, folder, page, pageSize)
+}
+
+// listScopedKnowledge returns one page of the documents the turn may read,
+// with a total that counts only those documents. Shared by list_documents and
+// protocol_cards so both honour the same pinned document/tag scope.
+func listScopedKnowledge(
+	ctx context.Context,
+	svc interfaces.KnowledgeService,
+	targets types.SearchTargets,
+	kbID, keyword, folder string,
+	page, pageSize int,
+) ([]*types.Knowledge, int64, error) {
+	tenantID := targets.GetTenantIDForKB(kbID)
 	// Documents live under the knowledge base owner, which may differ from the
 	// caller's tenant for organization-shared bases.
-	listCtx := contextForKB(ctx, t.searchTargets, kbID)
+	listCtx := contextForKB(ctx, targets, kbID)
 	folderFilter := types.KnowledgeListFilter{FolderPath: folder, FolderScope: types.FolderScopeSubtree}
 	listPage := func(filter types.KnowledgeListFilter, p, size int) ([]*types.Knowledge, int64, error) {
 		filter.Keyword = keyword
-		result, err := t.knowledgeService.ListPagedKnowledgeByKnowledgeBaseID(
+		result, err := svc.ListPagedKnowledgeByKnowledgeBaseID(
 			listCtx, kbID, &types.Pagination{Page: p, PageSize: size}, filter,
 		)
 		if err != nil || result == nil {
@@ -297,7 +310,7 @@ func (t *ListDocumentsTool) listScoped(
 	}
 
 	var explicitIDs, tagIDs []string
-	for _, target := range t.searchTargets {
+	for _, target := range targets {
 		if target == nil || target.KnowledgeBaseID != kbID {
 			continue
 		}
@@ -323,7 +336,7 @@ func (t *ListDocumentsTool) listScoped(
 	// Explicit documents (plus any tagged ones) form a small union that is
 	// paged in memory with the same newest-first order as the database.
 	union := make(map[string]*types.Knowledge)
-	explicit, err := t.knowledgeService.GetKnowledgeBatch(listCtx, tenantID, explicitIDs)
+	explicit, err := svc.GetKnowledgeBatch(listCtx, tenantID, explicitIDs)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -366,6 +379,32 @@ func (t *ListDocumentsTool) listScoped(
 		end = len(all)
 	}
 	return all[start:end], total, nil
+}
+
+// listAllScopedKnowledge pages through every document in scope. The card tool
+// filters in memory, so it needs the whole set rather than one page.
+func listAllScopedKnowledge(
+	ctx context.Context,
+	svc interfaces.KnowledgeService,
+	targets types.SearchTargets,
+	kbID, folder string,
+) ([]*types.Knowledge, int64, error) {
+	const pageSize = 1000
+	const maxPages = 10
+	var all []*types.Knowledge
+	var total int64
+	for page := 1; page <= maxPages; page++ {
+		rows, pageTotal, err := listScopedKnowledge(ctx, svc, targets, kbID, "", folder, page, pageSize)
+		if err != nil {
+			return nil, 0, err
+		}
+		total = pageTotal
+		all = append(all, rows...)
+		if len(rows) == 0 || int64(len(all)) >= total {
+			break
+		}
+	}
+	return all, total, nil
 }
 
 // knowledgeMatchesKeyword mirrors the list filter's title / file name match.

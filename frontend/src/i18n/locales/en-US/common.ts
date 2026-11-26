@@ -645,6 +645,7 @@ export default {
     searchKnowledge: 'Search knowledge',
     readDocument: 'Read document',
     listDocuments: 'List documents',
+    protocolCards: 'Filter protocol cards',
     knowledgeSearch: 'Knowledge Search',
     grepChunks: 'Text Pattern Search',
     getChunkDetail: 'Get Chunk Detail',
