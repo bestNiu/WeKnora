@@ -413,3 +413,78 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 3. 4 份源文件损坏/加密；1 个 OSS 资源（2.4MB）待删对象后清行。
 4. 去重回潮：上游内容变更会重新拉回已删副本，需要时重跑 hash 去重。
 5. 软删行的长期治理：`planKnowledgeDelete` 查不到 `deleted_at` 非空的行，housekeeping 只置 failed 不完成清理；应改为重试完成删除。
+
+---
+
+## 13. 2026-11-26：方案要点卡片与结构化筛选
+
+### 13.1 设计
+
+| 项 | 决定 |
+|---|---|
+| 存储 | `knowledges.custom_metadata`（JSONB，无迁移），18 个 `card_*` 字段 |
+| 展示 | `search_knowledge` 已有的 `<metadata>` 头；列表/卡片查询返回结构化行 |
+| 抽取 | 一次性脚本 + 模型 `qwen3.8-flash`；文档摘要 + 关键词 chunk；严格 JSON；直接写 DB |
+| 查询 | 新增 `protocol_cards` 工具：参数化筛选 + Go 内存过滤，不让模型写 SQL |
+| 作用域 | 复用 `list_documents` 的 pinned docs/tags/folder 逻辑，不绕过权限 |
+
+字段（18 个，留 2 个余量）：`card_drug / card_target / card_indication / card_phase / card_phase_num / card_design / card_sample_size / card_sample_size_text / card_centers / card_primary_endpoint / card_version / card_version_date / card_doc_type / card_status / card_confidence / card_prompt_version / card_source_hash / card_model`。
+
+### 13.2 抽取与回填
+
+| 指标 | 值 |
+|---|---|
+| 范围 | 1,038 份有效文档（1,034 completed + 4 failed） |
+| 有卡 | **1,034**（957 ok / 71 low_quality / 6 failed） |
+| 无卡 | 4 份解析失败（3 加密 + 1 PDFium 损坏） |
+| 模型 | `qwen3.8-flash`（同一网关，脚本 `--model-name` 覆盖） |
+| 并发 | 6 |
+| Token | 4,299,106 |
+| 耗时 | 5,024 s（约 84 分钟） |
+| 失败 | 12 次网关超时，重试后 11 成功；最后 1 份 504，降到 10k 字后成功 |
+| 版本清洗 | `--normalize-only` 重算 414 张卡的版本/日期/状态，无模型调用 |
+
+抽取 prompt 选择“摘要 + 关键 chunk（主要终点/样本量/入组/中心/剂量）”，并在 prompt 里明确“范围样本量取上限并保留原文”“主要终点照抄原文”，解决了首版把 `18-32 例` 留空、把 `DLT/MTD` 留空的问题。
+
+### 13.3 工具行为与计数口径
+
+```xml
+<protocol_cards matched="12" shown="10" documents="1038" without_card="10" filters="indication=乳腺癌; phase=III期">
+  <card knowledge_id="…" title="…" drug="…" indication="…" phase="III期"
+        sample_size="446" primary_endpoint="…" version="V1.0" version_date="2026-02-06"
+        doc_type="方案摘要" status="ok" confidence="0.85" link="weknora://doc/…" />
+</protocol_cards>
+```
+
+- `matched` = 命中总数（统计用）；`shown` = 本次返回条数（受 `limit` 影响）。
+- `without_card` 含未抽取和 `card_status=failed` 的非方案文档，不能当成“还有 N 份方案没抽”。
+- 首版工具把 `total` 放在切片后，智能体用 `limit=1` 回答“完整方案 1038 份”；已改为 `matched` 并补回归测试。
+
+### 13.4 复测（真实会话）
+
+| 问题 | 结果 |
+|---|---|
+| 乳腺癌 III 期、样本量 ≥200 | ✅ 1 次 `protocol_cards`，12 份，17 s |
+| 胃癌样本量最大 | ✅ 716 例（Q-1802），11 s |
+| HER2 靶点 II 期 | ✅ 13 份，24 s |
+| AMX3009 版本 | ✅ 4 个版本（V1.0/V1.1/V1.2/V1.5），最新 V1.5，7 s |
+| 完整方案 / 方案摘要数量 | ✅ **517 / 477**（`matched`），11 s |
+| 样本量 ≥500 | ✅ 49 份，49 s |
+| 银屑病方案 | ✅ 12 份，30 s |
+| 中心数 ≥20 | ✅ 29 份，30 s |
+
+### 13.5 已知限制
+
+1. **未做 50 份独立人工抽检**：当前 957/1,034 = 92.6% 为 `ok`，但 `ok` 是规则判定，不等于字段全对；下一步按 50 份核对。
+2. **6 份 `failed` 是非方案文档**（伦理费/会议纪要等），`protocol_cards` 会跳过并计入 `without_card`。
+3. **`latest_only` 按“药物+适应症”归组**：同药同适应症的不同研究会被当成版本；提示词已要求慎用。
+4. **新文档没有自动抽卡**：同步后需手动跑脚本；下一步挂到 post-process 或按 `file_hash` 增量入队。
+5. **版本/日期以文件名为准**：文件名没有版本时保留模型值或 null；不能保证 100% 准确。
+6. **卡片不是原文**：入排、访视、剂量细节仍必须 `read_document`。
+
+### 13.6 代码与脚本
+
+- 后端：`internal/agent/tools/protocol_cards.go` + 测试；`list_documents.go` 抽出 `listScopedKnowledge` 共享作用域；工具注册、模型上下文策略、`agent_service`。
+- 前端：`ProtocolCards.vue` 表格、`ToolResultRenderer` 分支、工具能力/图标、6 个 locale 文案。
+- 脚本：`scripts/medical/extract_protocol_cards.py`（`--limit/--all/--folder/--ids/--dry-run/--force/--normalize-only/--model-name/--concurrency/--timeout`）。
+- 提交：`0c206fcfa feat(cards): 方案要点卡片抽取与结构化筛选`（后续 `matched/shown` 修复与脚本增强在下一提交）。
