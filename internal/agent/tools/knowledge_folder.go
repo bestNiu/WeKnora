@@ -89,8 +89,53 @@ func resolveKnowledgeFolder(
 			return row.Path, rows
 		}
 	}
+	// Last resort: the query's characters appear in order but with words
+	// inserted, e.g. "募小助摘要" for "3. 募小助方案摘要" or "常规方案" for
+	// "2. 常规临床试验方案". Pick the tightest fit, then the shallowest.
+	if match, ok := closestSubsequenceFolder(rows, normalized); ok {
+		return match, rows
+	}
 	// Unknown: keep the normalized term so the empty result can name it.
 	return normalized, rows
+}
+
+// closestSubsequenceFolder returns the folder whose path contains every rune
+// of the query in order and leaves the fewest extra runes. Ties go to the
+// shallowest path. Queries shorter than two runes are ignored: one character
+// would match almost any Chinese folder.
+func closestSubsequenceFolder(rows []knowledgeFolderRow, query string) (string, bool) {
+	wanted := []rune(strings.ToLower(query))
+	if len(wanted) < 2 {
+		return "", false
+	}
+	best := ""
+	bestGap := -1
+	for _, row := range rows {
+		path := []rune(strings.ToLower(row.Path))
+		if !isSubsequence(wanted, path) {
+			continue
+		}
+		gap := len(path) - len(wanted)
+		if best == "" || gap < bestGap ||
+			(gap == bestGap && folderPathDepth(row.Path) < folderPathDepth(best)) {
+			best, bestGap = row.Path, gap
+		}
+	}
+	return best, best != ""
+}
+
+func isSubsequence(wanted, path []rune) bool {
+	i := 0
+	for _, r := range path {
+		if i < len(wanted) && r == wanted[i] {
+			i++
+		}
+	}
+	return i == len(wanted)
+}
+
+func folderPathDepth(path string) int {
+	return strings.Count(path, "/")
 }
 
 // contextForKB re-scopes the context to the tenant that owns the knowledge

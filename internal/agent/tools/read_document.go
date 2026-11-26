@@ -440,6 +440,7 @@ func (t *ReadDocumentTool) readByQuery(
 	var rows []readChunkRow
 	emitted := make(map[string]bool)
 	matchCount := 0
+	ocrChunks := 0
 	truncated := false
 	var total int64
 	var prev *types.Chunk
@@ -477,6 +478,9 @@ scan:
 		enrichChunkImageInfo(ctx, t.chunkService.GetRepository(), tenantID, chunks)
 		for i, c := range chunks {
 			position := (page-1)*readDocumentScanPageSize + i
+			if c.ChunkType == types.ChunkTypeImageOCR {
+				ocrChunks++
+			}
 			if position < offset {
 				// Before the requested start: only its text as context.
 				prev = c
@@ -525,12 +529,26 @@ scan:
 	data["query"] = query
 	data["match_count"] = matchCount
 	data["truncated"] = truncated
+	if ocrChunks > 0 {
+		data["ocr_chunk_count"] = ocrChunks
+	}
 	if nextOffset >= 0 {
 		data["next_offset"] = nextOffset
 	}
+	output := t.buildOutput(knowledge, total, rows, query)
+	if matchCount == 0 {
+		// A query with several terms is AND-ed inside one chunk, which all but
+		// guarantees an empty hit on prose that spreads the terms across pages.
+		// Say so, and point a scanned document at its OCR chunks, so the model
+		// retries with one term instead of concluding the document has no text.
+		output += "\nNo chunk contains every query term: in-document search requires all terms in one chunk. Retry with a single distinctive term."
+		if ocrChunks > 0 {
+			output += fmt.Sprintf(" This document has %d OCR chunk(s): a scanned page's text is only reachable through the query argument.", ocrChunks)
+		}
+	}
 	return &types.ToolResult{
 		Success: true,
-		Output:  t.buildOutput(knowledge, total, rows, query),
+		Output:  output,
 		Data:    data,
 	}, nil
 }

@@ -870,3 +870,42 @@ func TestReadDocumentQueryBudgetsFAQAnswersAcrossScanPages(t *testing.T) {
 			matched, want, offsets, readDocumentScanPageSize)
 	}
 }
+
+func TestReadDocumentEmptyQueryHintsSingleTermForScannedDoc(t *testing.T) {
+	doc := &types.Knowledge{
+		ID: "doc-scan2", TenantID: 7, KnowledgeBaseID: "kb-1", Title: "Scanned Protocol", Type: "file",
+		FileName: "scan2.pdf", FileType: "pdf", FileSize: 4096, ParseStatus: "completed",
+	}
+	repo := &readDocChunkRepo{ordered: []*types.Chunk{
+		{
+			ID: "placeholder2", TenantID: 7, KnowledgeID: doc.ID, KnowledgeBaseID: "kb-1",
+			ChunkIndex: 0, ChunkType: types.ChunkTypeText, IsEnabled: true,
+			Content: "![scan2.pdf_page_1.jpg](resource://abc)",
+		},
+		{
+			ID: "ocr-2", TenantID: 7, KnowledgeID: doc.ID, KnowledgeBaseID: "kb-1",
+			ChunkIndex: 0, ChunkType: types.ChunkTypeImageOCR, IsEnabled: true,
+			Content: "访视 V12 第 52 周完成安全性随访。",
+		},
+	}}
+	tool := NewReadDocumentTool(
+		&readDocKnowledgeService{docs: map[string]*types.Knowledge{doc.ID: doc}},
+		&readDocChunkService{repo: repo},
+		types.SearchTargets{{Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "kb-1", TenantID: 7}},
+	)
+	res, err := tool.Execute(context.Background(),
+		json.RawMessage(`{"id":"doc-scan2","query":"随访 时间点 访视"}`))
+	if err != nil || !res.Success {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if res.Data["match_count"] != 0 {
+		t.Fatalf("AND across three terms must miss: %+v", res.Data)
+	}
+	if !strings.Contains(res.Output, "single distinctive term") ||
+		!strings.Contains(res.Output, "OCR chunk") {
+		t.Fatalf("empty query must point at one term and the OCR chunks: %s", res.Output)
+	}
+	if res.Data["ocr_chunk_count"] != 1 {
+		t.Fatalf("ocr_chunk_count = %v", res.Data["ocr_chunk_count"])
+	}
+}
