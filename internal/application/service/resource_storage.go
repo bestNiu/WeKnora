@@ -160,13 +160,16 @@ func (s *resourceCatalog) ResolveStorageBinding(
 }
 
 func resourceMatchesBackend(physical string, backend *types.StorageBackend) bool {
+	// Local file names may legitimately contain '#' or '?', which url.Parse
+	// would treat as a fragment/query and reject. The local provider is
+	// identified by its scheme alone; its paths omit the root/prefix, so two
+	// local roots remain ambiguous either way.
+	if backend.Provider == "local" {
+		return strings.HasPrefix(physical, "local://")
+	}
 	u, err := url.Parse(physical)
 	if err != nil || u.Scheme != backend.Provider || u.RawQuery != "" || u.Fragment != "" {
 		return false
-	}
-	if backend.Provider == "local" {
-		// local:// paths omit the root/prefix, so different local roots are ambiguous.
-		return true
 	}
 	if u.Host != backend.Config.BucketName &&
 		(u.Host == "" || u.Host != backend.Config.TempBucketName) {

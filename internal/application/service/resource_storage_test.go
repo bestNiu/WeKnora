@@ -132,3 +132,19 @@ func TestLegacyResourceBindingNeverOverwritesExistingBinding(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "actual-instance", bound.StorageBackendID)
 }
+
+func TestGlobalLocalResourceAcceptsHashInFileName(t *testing.T) {
+	t.Setenv("STORAGE_TYPE", "local")
+	_, db := newResourceCatalogForTest(t)
+	require.NoError(t, db.AutoMigrate(&types.StorageBackend{}))
+	storage := repository.NewStorageBackendRepository(db)
+	catalog := NewResourceCatalogWithStorage(repository.NewResourceRepository(db), storage).(*resourceCatalog)
+	ctx := context.Background()
+	ref, err := catalog.RegisterGlobal(ctx, 7,
+		"local://7/exports/####_4_[Protocol].pdf", interfaces.ResourceRegistration{})
+	require.NoError(t, err)
+	resource, err := catalog.Resolve(ctx, ref)
+	require.NoError(t, err)
+	require.Equal(t, "local", resource.Provider)
+	require.NotEmpty(t, resource.StorageBackendID)
+}
