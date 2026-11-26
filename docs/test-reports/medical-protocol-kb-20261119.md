@@ -338,3 +338,78 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 - 智能体：`embedding_top_k=30`、`rerank_top_k=15`、`max_iterations=12`（库变大后下调召回深度，抑制"宽泛清单空答"）。
 - 权限：KB 仍 `restricted`，仅 chengs（可看不可下载）；预览任务用**临时 viewer 账号**（`qa-preview`，view-only，随机口令）执行，任务完成后需删除并撤销授权。
 - 遗留：① 预览预生成仍在跑；② 12 份源文件损坏/加密无法入库；③ v4 的"重建 app 镜像固化补丁"仍未做；④ 待整理/26年 后续内容变更可能重新拉回已删副本。
+
+---
+
+## 12. 2026-11-26：P0/P1 推进与复测
+
+### 12.1 配置与数据
+
+| 项 | 变更前 | 变更后 |
+|---|---|---|
+| 知识库描述 | “eDoc 10方案库 · 1. IRC…”（只提 IRC） | 113 字，写清 7 个来源目录；按目录/癌种先看 `list_documents` 目录树 |
+| 智能体提示词 | 3,043 字，含重复/过期/错误指令 | 1,835 字；目录优先、单关键词查 OCR、逐字段取数 |
+| 预览并发 | `PREVIEW_RENDER_CONCURRENCY=8` | `=1`（docreader 并发 ≥4 会崩） |
+| 临时 API Key | `edoc-sync-temp` 有效 | 已吊销（401）；`qa-%` 账号 = 0 |
+
+### 12.2 代码变更
+
+| 文件 | 变更 |
+|---|---|
+| `internal/agent/tools/knowledge_folder.go`（新增） | 目录树展平、目录名/路径/子序列解析、目录子树判定 |
+| `internal/agent/tools/list_documents.go` | 新增 `include_folders`（目录树）与 `folder`（子树筛选）；每行返回 `folder_path` |
+| `internal/agent/tools/search_knowledge.go` | 新增 `folder`：把目录解析为文档 ID 并 pin 到检索目标，避免全库 top_k 被无关分块占满 |
+| `internal/agent/tools/read_document.go` | 0 命中时明确提示“AND 语义，改用单个关键词”，并报告 OCR chunk 数 |
+| `internal/application/service/resource_storage.go` | local 路径含 `#`/`?` 时不再被 `url.Parse` 误判为 Fragment，修复预览登记失败 |
+
+测试：`go test ./internal/agent/tools/` 仅既有环境用例 `TestSkillPythonPackageRecoveryInstallsWithoutPip` 失败（缺 ensurepip，与本次无关）；`./internal/application/service/` 相关用例通过。
+
+### 12.3 预览收尾
+
+| 指标 | 结果 |
+|---|---|
+| ready | **1,033** |
+| failed | **4**（3 加密 PDF + 1 PDFium 损坏，均源文件问题） |
+| 无需预览 | 1 个 PNG |
+| docreader | 重试期间仅 1 次重启（旧批量并发），并发固定为 1 后稳定 |
+
+根因：`SaveBytes` 生成的文件名含 `#`（如 `####_4_[Protocol].pdf`），`resourceMatchesBackend` 用 `url.Parse` 把 `#` 之后当成 Fragment，判定“与全局存储实例不匹配”；旧批量重试又把并发打到 8，docreader 崩溃。两处均已修复。
+
+### 12.4 冒烟与复测（真实 viewer 会话）
+
+| # | 问题 | 结果 |
+|---|---|---|
+| 1 | 乳腺癌相关的方案有哪些？ | ✅ 目录“乳腺癌”35 份，全部列出 |
+| 2 | 实体瘤相关的方案有哪些？×3 | ✅ 3/3 非空，均 126 份，2 次工具调用 |
+| 3 | 募小助摘要里有哪些 PD-1 方案？ | ✅ 目录解析到“3. 募小助方案摘要”（166 份），结论为“无 PD-1 试验药方案，仅背景/联用”，并给链接 |
+| 4 | 非小细胞肺癌相关的方案 | ✅ 36 份，列前 10 |
+| 5 | 胃癌 / 肝细胞癌相关的方案 | ✅ 17 / 13 份 |
+| 6 | 常规方案里有哪些银屑病方案 | ✅ 7 份 |
+| 7 | 26年方案里有哪些 2026 年方案 | ✅ 158 份，列前 10 |
+| 8 | AMX3009 / GENSCI043 有哪些方案 | ✅ 6 / 7 份 |
+| 9 | H009 有几份版本？最新哪版 | ✅ 3 份，最新 V3.0 |
+| 10 | BBM007 扫描版随访时间点 | ✅ 单关键词查询命中 OCR，输出访视表；并说明表格明细未完整 OCR |
+| 11 | HY001205 V3.0 vs V1.0 | ✅ 逐字段对比（16 次 read_document） |
+| 12 | 哪些文件只是摘要 | ✅ 378 份文件名含“摘要/synopsis” |
+
+结论：目录/癌种类问题从“靠正文硬扫”变为 1–2 次工具调用；Q9 宽泛清单 3/3 非空；扫描件恢复可读。
+
+### 12.5 去重收尾
+
+| 项 | 结果 |
+|---|---|
+| 墓碑行 | 289 → **1**（保留仍绑定 OSS 资源的 1 行，便于后续审计/删除对象） |
+| 孤儿 chunk | 3,695 → **0**（硬删） |
+| 本地预览 PDF | 删除 **24 个 / 181 MB**，并把对应 resource 标记 deleted |
+| 本地源文件 | 删除 1 个 / 1.9 MB |
+| 活动文档 | 1,038（1,034 completed + 4 failed） |
+| 活动 chunk | 77,761（text 71,009 / image_ocr 5,807 / summary 945） |
+| 墓碑快照 | `docs/test-reports/medical-protocol-kb-dedup-tombstones-20261126.tsv`（289 行） |
+
+### 12.6 仍待处理
+
+1. **方案要点卡片**（P1）：9 字段结构化抽取 + 筛选工具；这是“清单 + 对比 + 摘要识别”的共同解。
+2. **20 题冻结 truth 验收**（P1）：本轮只做 12 题冒烟，尚未覆盖原 20 题目录分组。
+3. 4 份源文件损坏/加密；1 个 OSS 资源（2.4MB）待删对象后清行。
+4. 去重回潮：上游内容变更会重新拉回已删副本，需要时重跑 hash 去重。
+5. 软删行的长期治理：`planKnowledgeDelete` 查不到 `deleted_at` 非空的行，housekeeping 只置 failed 不完成清理；应改为重试完成删除。
