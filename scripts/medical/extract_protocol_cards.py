@@ -469,13 +469,19 @@ def normalize_existing_card(meta: dict[str, Any], doc: dict[str, Any]) -> dict[s
     return card
 
 
-def card_is_current(doc: dict[str, Any], prompt_version: int) -> bool:
+def card_is_current(doc: dict[str, Any], prompt_version: int, retry_failed: bool = False) -> bool:
     try:
         meta = json.loads(doc.get("custom_metadata") or "{}")
     except json.JSONDecodeError:
         return False
     if not isinstance(meta, dict):
         return False
+    if meta.get("card_status") == "failed" and not retry_failed:
+        # A failed card is usually a non-protocol document (ethics fee, meeting
+        # minutes) or a source that has no extractable fields. Treat it as
+        # settled so the incremental watcher does not re-call the model every
+        # ten minutes; --retry-failed or --force re-opens it.
+        return meta.get("card_prompt_version") == prompt_version
     return (
         meta.get("card_prompt_version") == prompt_version
         and meta.get("card_source_hash") == doc.get("file_hash")
@@ -554,6 +560,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=240, help="per-model-call timeout in seconds")
     parser.add_argument("--max-chars", type=int, default=MAX_DOC_CHARS)
     parser.add_argument("--force", action="store_true", help="re-extract even when the card is current")
+    parser.add_argument("--retry-failed", action="store_true",
+                        help="re-extract cards whose status is failed (non-protocol documents are settled by default)")
     parser.add_argument("--dry-run", action="store_true", help="print cards and write nothing")
     parser.add_argument("--normalize-only", action="store_true",
                         help="re-apply version/date/status rules to existing cards; no model calls")
@@ -613,7 +621,7 @@ def main() -> int:
 
     pending = []
     for doc in docs:
-        if args.force or not card_is_current(doc, args.prompt_version):
+        if args.force or not card_is_current(doc, args.prompt_version, args.retry_failed):
             pending.append(doc)
         else:
             skipped += 1
