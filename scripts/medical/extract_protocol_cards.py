@@ -275,7 +275,7 @@ def load_documents(
 
 def load_chunks(env: dict[str, str], knowledge_id: str) -> list[tuple[str, str]]:
     sql = (
-        "select chunk_type || E'\\t' || encode(convert_to(content, 'UTF8'), 'base64') "
+        "select chunk_type || E'\\t' || replace(encode(convert_to(content, 'UTF8'), 'base64'), E'\\n', '') "
         "from chunks where knowledge_id = '" + knowledge_id.replace("'", "''") + "' "
         "and deleted_at is null and is_enabled "
         "and chunk_type in ('text', 'image_ocr', 'image_caption') "
