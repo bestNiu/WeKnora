@@ -481,7 +481,7 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 
 ### 13.5 已知限制
 
-1. **未做 50 份独立人工抽检**：992/1,034 = 95.9% 为 `ok`，但 `ok` 是规则判定，不等于字段全对；下一步按 50 份核对。
+1. **50 份人工抽检表已生成，待填写**：`docs/test-reports/protocol-card-audit-20261127.md`（汇总表 + 逐份证据）和 `.tsv`（可表格筛选）；992/1,034 = 95.9% 为 `ok`，但 `ok` 是规则判定，不等于字段全对。
 2. **3 份 failed 都是非方案/无 OCR**：167-T320（扫描无 OCR 文本）、X线SOP、伦理费；`protocol_cards` 会跳过并计入 `without_card`。
 3. **`latest_only` 按“药物+适应症”归组**：同药同适应症的不同研究会被当成版本；提示词已要求慎用。
 4. **4 份解析失败无卡**（3 加密 + 1 PDFium 损坏），需业务方补可用版本。
@@ -516,3 +516,18 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 | 并发保护 | flock 非阻塞；重叠触发只写一行 `already running; skip` |
 
 新文档在 eDoc 同步 + 解析完成后，最多 10 分钟出卡；不需要再手动跑全量。
+
+
+### 13.8 50 份人工抽检表（2026-11-27）
+
+| 项 | 值 |
+|---|---|
+| 生成脚本 | `scripts/medical/build_protocol_card_audit.py` |
+| Markdown | `docs/test-reports/protocol-card-audit-20261127.md`（汇总表 + 逐份证据） |
+| TSV | `docs/test-reports/protocol-card-audit-20261127.tsv`（25 列，可直接排序/筛选） |
+| 抽样 | 50 份：37 ok / 10 low_quality / 3 failed；33 份含 OCR；18 份文件名含摘要/synopsis；含 AMX3009 多版本 |
+| 证据 | 每份最多 3 条，优先样本量/主要终点/期别/适应症/中心，其次才是通用入组行 |
+| 填写 | `判定` = 正确 / 部分正确 / 错误 / 不适用；`问题字段` 写字段名 |
+| 通过线 | 正确+部分正确 ≥43/50；`sample_size`/`phase` 严重错误 ≤3 |
+
+抽检表只读卡片与原文片段，不会修改任何卡片。
