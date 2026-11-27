@@ -19,7 +19,7 @@
 | 9 | 修复 `#` 文件名导致预览无法登记 | ✅ `resourceMatchesBackend` 对 local 路径不再用 `url.Parse` 判 Fragment | `internal/application/service/resource_storage.go` + 回归测试 |
 | 10 | 去重遗留 | ✅ 288 个墓碑行硬删；3,695 个孤儿 chunk 删除；24 个本地预览 PDF（181MB）+ 1 个本地源文件删除；保留 1 个仍绑定 OSS 资源的墓碑（2.4MB） | DB 已核 |
 | 11 | 临时 API Key | ✅ `edoc-sync-temp` 已吊销，`X-API-Key` 返回 401 | DB 已核 |
-| 12 | 方案要点卡片 | ✅ `protocol_cards` 工具 + 18 字段卡片；1,034/1,038 份有卡（957 ok / 71 low_quality / 6 failed）；4 份解析失败无卡 | 报告 §13；`scripts/medical/extract_protocol_cards.py` |
+| 12 | 方案要点卡片 | ✅ `protocol_cards` 工具 + 18 字段卡片；1,034/1,038 份有卡（992 ok / 39 low_quality / 3 failed）；7 份无可用卡（4 解析失败 + 3 非方案/无 OCR） | 报告 §13；`scripts/medical/extract_protocol_cards.py` |
 | 13 | 新文档增量抽卡 | ✅ `watch_protocol_cards.sh` + 用户 cron 每 10 分钟；flock、日志轮转、failed 结算；清空 AMX 卡片后 15s 重抽，cron 跳过 1,034 份 | 报告 §13.7；`logs/protocol-cards.log` |
 
 ## 仍待处理
@@ -47,4 +47,6 @@
 - **`protocol_cards` 的计数口径**：`matched` 是命中总数（用于统计），`shown` 是本次返回条数（受 limit 影响）；`without_card` 含未抽取和 `card_status=failed` 的非方案文档，不要当成"还有 N 份方案没抽"。
 - **版本/日期以文件名为准**：抽取后统一做一次 `--normalize-only`，把模型偶发输出的 `b`、`review-20260430-FX` 等垃圾版本号清掉，日期取 `YYYYMMDD`/`YYYY-MM-DD`。
 - **卡片不是唯一事实来源**：字段缺失就是 null；回答具体入排/访视/剂量时必须回到 `read_document`。
+- **Postgres `encode(...,'base64')` 每 76 字符换行**：脚本按行解析会只解码第一行，模型只看到 chunk 前 ~19 字；SQL 必须 `replace(encode(...), E'\n','')`。这一坑曾让首版卡片缺失大量样本量/终点。
+- **`COPY` 默认把反斜杠当转义**：直接写 JSON 时，值里的 `"3+3"` 会丢掉 `\"` 导致 JSON 非法；写回已改为 base64。
 - **增量 watcher 的 failed 结算是刻意的**：`card_status=failed` 通常是伦理费/会议纪要等非方案文档，默认不再每 10 分钟重试；需要重抽时用 `--retry-failed` 或 `--force`。

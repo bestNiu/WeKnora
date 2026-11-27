@@ -435,21 +435,27 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 | 指标 | 值 |
 |---|---|
 | 范围 | 1,038 份有效文档（1,034 completed + 4 failed） |
-| 有卡 | **1,034**（957 ok / 71 low_quality / 6 failed） |
-| 无卡 | 4 份解析失败（3 加密 + 1 PDFium 损坏） |
+| 有卡 | **1,034**（992 ok / 39 low_quality / 3 failed） |
+| 无卡 | 7 份（4 解析失败 + 3 非方案/无 OCR） |
 | 模型 | `qwen3.8-flash`（同一网关，脚本 `--model-name` 覆盖） |
 | 并发 | 6 |
-| Token | 4,299,106 |
-| 耗时 | 5,024 s（约 84 分钟） |
-| 失败 | 12 次网关超时，重试后 11 成功；最后 1 份 504，降到 10k 字后成功 |
-| 版本清洗 | `--normalize-only` 重算 414 张卡的版本/日期/状态，无模型调用 |
+| 全量重抽 | 约 1.5 小时；按 234 份 2.6M token 外推约 11M token |
+| 失败 | 3 份：167-T320（扫描无 OCR）、X线SOP（非方案）、伦理费（非方案） |
+| 版本清洗 | 新抽取已内置版本/日期归一化；旧卡 `--normalize-only` 重算 414 张 |
 
-抽取 prompt 选择“摘要 + 关键 chunk（主要终点/样本量/入组/中心/剂量）”，并在 prompt 里明确“范围样本量取上限并保留原文”“主要终点照抄原文”，解决了首版把 `18-32 例` 留空、把 `DLT/MTD` 留空的问题。
+> 第一次全量回填（4.3M token / 84 分钟）用的是**被截断的 chunk**，只用于发现流程问题，不作为最终质量数据；修复后已全量重抽。
+
+#### 13.2.1 base64 换行与 COPY 转义（重要修复）
+
+- **chunk 只读到首行**：Postgres `encode(..., 'base64')` 每 76 字符插入换行，`load_chunks` 按行解析时只解码第一行，模型实际只看到每个 chunk 的前 ~19 个字符。样本量、主要终点等靠后字段因此大量缺失。
+- **修复**：SQL 改为 `replace(encode(...), E'\n', '')`，一次拿到完整 chunk。
+- **写回转义**：`COPY` 默认把反斜杠当转义，含 `"3+3"` 的 JSON 会丢掉 `\"` 导致 `invalid input syntax for type json`。改为把 JSON base64 后写入，Postgres 侧 `convert_from(decode(...))::jsonb`。
+- **效果**（同一批文档）：乳腺癌 III 期且样本量 ≥200 从 12 → **24**；样本量 ≥500 从 49 → **88**；中心数 ≥20 从 29 → **134**；BH-OH2、13-ALTN、SCG142 从 failed 恢复为 ok。
 
 ### 13.3 工具行为与计数口径
 
 ```xml
-<protocol_cards matched="12" shown="10" documents="1038" without_card="10" filters="indication=乳腺癌; phase=III期">
+<protocol_cards matched="24" shown="24" documents="1038" without_card="7" filters="indication=乳腺癌; phase=III期; sample_size>=200">
   <card knowledge_id="…" title="…" drug="…" indication="…" phase="III期"
         sample_size="446" primary_endpoint="…" version="V1.0" version_date="2026-02-06"
         doc_type="方案摘要" status="ok" confidence="0.85" link="weknora://doc/…" />
@@ -457,28 +463,28 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 ```
 
 - `matched` = 命中总数（统计用）；`shown` = 本次返回条数（受 `limit` 影响）。
-- `without_card` 含未抽取和 `card_status=failed` 的非方案文档，不能当成“还有 N 份方案没抽”。
+- `without_card` 含未抽取、解析失败和 `card_status=failed` 的非方案/无 OCR 文档；当前为 7。
 - 首版工具把 `total` 放在切片后，智能体用 `limit=1` 回答“完整方案 1038 份”；已改为 `matched` 并补回归测试。
 
-### 13.4 复测（真实会话）
+### 13.4 复测（真实会话，修复 chunk 后）
 
-| 问题 | 结果 |
-|---|---|
-| 乳腺癌 III 期、样本量 ≥200 | ✅ 1 次 `protocol_cards`，12 份，17 s |
-| 胃癌样本量最大 | ✅ 716 例（Q-1802），11 s |
-| HER2 靶点 II 期 | ✅ 13 份，24 s |
-| AMX3009 版本 | ✅ 4 个版本（V1.0/V1.1/V1.2/V1.5），最新 V1.5，7 s |
-| 完整方案 / 方案摘要数量 | ✅ **517 / 477**（`matched`），11 s |
-| 样本量 ≥500 | ✅ 49 份，49 s |
-| 银屑病方案 | ✅ 12 份，30 s |
-| 中心数 ≥20 | ✅ 29 份，30 s |
+| 问题 | 结果 | 耗时 |
+|---|---|---|
+| 乳腺癌 III 期、样本量 ≥200 | ✅ 24 份 | 19 s |
+| 胃癌样本量最大 | ✅ 716 例（Q-1802） | 11 s |
+| HER2 靶点 II 期 | ✅ 14 份 | 22 s |
+| AMX3009 版本 | ✅ 4 个版本（V1.0/V1.1/V1.2/V1.5），最新 V1.5 | 7 s |
+| 完整方案 / 方案摘要数量 | ✅ **528 / 462**（`matched`） | 6 s |
+| 样本量 ≥500 | ✅ 88 份 | 14 s |
+| 银屑病方案 | ✅ 12 份 | 30 s |
+| 中心数 ≥20 | ✅ 134 份（shown 100） | 16 s |
 
 ### 13.5 已知限制
 
-1. **未做 50 份独立人工抽检**：当前 957/1,034 = 92.6% 为 `ok`，但 `ok` 是规则判定，不等于字段全对；下一步按 50 份核对。
-2. **6 份 `failed` 是非方案文档**（伦理费/会议纪要等），`protocol_cards` 会跳过并计入 `without_card`。
+1. **未做 50 份独立人工抽检**：992/1,034 = 95.9% 为 `ok`，但 `ok` 是规则判定，不等于字段全对；下一步按 50 份核对。
+2. **3 份 failed 都是非方案/无 OCR**：167-T320（扫描无 OCR 文本）、X线SOP、伦理费；`protocol_cards` 会跳过并计入 `without_card`。
 3. **`latest_only` 按“药物+适应症”归组**：同药同适应症的不同研究会被当成版本；提示词已要求慎用。
-4. **新文档没有自动抽卡**：同步后需手动跑脚本；下一步挂到 post-process 或按 `file_hash` 增量入队。
+4. **4 份解析失败无卡**（3 加密 + 1 PDFium 损坏），需业务方补可用版本。
 5. **版本/日期以文件名为准**：文件名没有版本时保留模型值或 null；不能保证 100% 准确。
 6. **卡片不是原文**：入排、访视、剂量细节仍必须 `read_document`。
 
@@ -486,8 +492,8 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 
 - 后端：`internal/agent/tools/protocol_cards.go` + 测试；`list_documents.go` 抽出 `listScopedKnowledge` 共享作用域；工具注册、模型上下文策略、`agent_service`。
 - 前端：`ProtocolCards.vue` 表格、`ToolResultRenderer` 分支、工具能力/图标、6 个 locale 文案。
-- 脚本：`scripts/medical/extract_protocol_cards.py`（`--limit/--all/--folder/--ids/--dry-run/--force/--normalize-only/--model-name/--concurrency/--timeout`）。
-- 提交：`0c206fcfa feat(cards): 方案要点卡片抽取与结构化筛选`（后续 `matched/shown` 修复与脚本增强在下一提交）。
+- 脚本：`scripts/medical/extract_protocol_cards.py`、`scripts/medical/watch_protocol_cards.sh`。
+- 提交：`0c206fcfa` 工具与卡片；`2b6ba9587` matched/shown 与版本归一化；`1e6f270c2` 增量 watcher；`4d6e1434d` base64 换行修复；`f6eae8b93` / `9914c5fe1` 文档。
 
 ### 13.7 增量抽卡（2026-11-27）
 
