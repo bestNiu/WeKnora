@@ -531,3 +531,16 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 | 通过线 | 正确+部分正确 ≥43/50；`sample_size`/`phase` 严重错误 ≤3 |
 
 抽检表只读卡片与原文片段，不会修改任何卡片。
+
+### 13.9 全量卡片 TSV 导出（2026-11-27）
+
+| 项 | 值 |
+|---|---|
+| 文件 | `docs/test-reports/medical-protocol-cards-all-20261127.tsv` |
+| 行数 | 1,038（表头 + 1,038 行；1,034 有卡 + 4 解析失败） |
+| 列数 | 26 |
+| 格式 | 无引号 TSV，字段内 tab/换行已替换为空格，Excel/WPS 可直接打开 |
+| 无卡行 | `has_card=0`，卡片字段为空；4 份均为解析失败（3 加密 + 1 PDFium） |
+| 列 | knowledge_id, title, file_name, file_type, folder_path, parse_status, has_card, 18 个 card_* 字段, description |
+
+导出命令使用 `COPY ... FORMAT text`，避免 CSV 引号与字段内换行导致的“一行变多行”。

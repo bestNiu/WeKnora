@@ -46,6 +46,7 @@
 - **卡片字段上限**：`custom_metadata` 最多 20 个字段、单值 ≤1000 字；卡片用 18 个 `card_*` 字段（含 `card_model`），留 2 个余量。
 - **`protocol_cards` 的计数口径**：`matched` 是命中总数（用于统计），`shown` 是本次返回条数（受 limit 影响）；`without_card` 含未抽取和 `card_status=failed` 的非方案文档，不要当成"还有 N 份方案没抽"。
 - **版本/日期以文件名为准**：抽取后统一做一次 `--normalize-only`，把模型偶发输出的 `b`、`review-20260430-FX` 等垃圾版本号清掉，日期取 `YYYYMMDD`/`YYYY-MM-DD`。
+- **全量卡片 TSV**：`docs/test-reports/medical-protocol-cards-all-20261127.tsv`（1,038 行 × 26 列，含 4 份无卡的解析失败文档）。
 - **卡片不是唯一事实来源**：字段缺失就是 null；回答具体入排/访视/剂量时必须回到 `read_document`。
 - **Postgres `encode(...,'base64')` 每 76 字符换行**：脚本按行解析会只解码第一行，模型只看到 chunk 前 ~19 字；SQL 必须 `replace(encode(...), E'\n','')`。这一坑曾让首版卡片缺失大量样本量/终点。
 - **`COPY` 默认把反斜杠当转义**：直接写 JSON 时，值里的 `"3+3"` 会丢掉 `\"` 导致 JSON 非法；写回已改为 base64。
