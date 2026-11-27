@@ -488,3 +488,25 @@ curl -sN -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
 - 前端：`ProtocolCards.vue` 表格、`ToolResultRenderer` 分支、工具能力/图标、6 个 locale 文案。
 - 脚本：`scripts/medical/extract_protocol_cards.py`（`--limit/--all/--folder/--ids/--dry-run/--force/--normalize-only/--model-name/--concurrency/--timeout`）。
 - 提交：`0c206fcfa feat(cards): 方案要点卡片抽取与结构化筛选`（后续 `matched/shown` 修复与脚本增强在下一提交）。
+
+### 13.7 增量抽卡（2026-11-27）
+
+| 项 | 值 |
+|---|---|
+| 入口 | `scripts/medical/watch_protocol_cards.sh` |
+| 调度 | 用户 crontab，`*/10 * * * *` |
+| 锁 | `flock -n /tmp/weknora-protocol-cards.lock`，重叠运行直接跳过 |
+| 日志 | `logs/protocol-cards.log`（>10MB 自动轮转为 `.1`） |
+| 参数 | `--all --concurrency 4 --timeout 300 --model-name qwen3.8-flash` |
+| 幂等 | `card_source_hash` + `card_prompt_version`；文件内容变更会重新抽 |
+| failed 结算 | `card_status=failed` 默认跳过（非方案文档），`--retry-failed` 可重开 |
+
+验证：
+
+| 场景 | 结果 |
+|---|---|
+| 无新文档 | cron 09:30:01 运行，`pending=0 skipped=1034`，2s 结束 |
+| 模拟新文档 | 清空 AMX3009 V1.5 的卡片后运行 watcher，`pending=1`，15s 重抽成功（n=32，主要终点 DLT/MTD，V1.5） |
+| 并发保护 | flock 非阻塞；重叠触发只写一行 `already running; skip` |
+
+新文档在 eDoc 同步 + 解析完成后，最多 10 分钟出卡；不需要再手动跑全量。
