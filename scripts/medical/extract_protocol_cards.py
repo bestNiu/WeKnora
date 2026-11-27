@@ -508,7 +508,14 @@ def write_cards(env: dict[str, str], updates: list[tuple[str, dict[str, Any]]]) 
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".tsv", delete=False) as handle:
         path = handle.name
         for knowledge_id, card in updates:
-            handle.write(knowledge_id + "\t" + json.dumps(card, ensure_ascii=False) + "\n")
+            # COPY text format treats backslash as an escape, so a card value
+            # containing a double quote ("3+3") would lose its JSON escaping.
+            # Base64 the JSON instead: the payload is then opaque to COPY and
+            # decoded inside Postgres.
+            encoded = base64.b64encode(
+                json.dumps(card, ensure_ascii=False).encode("utf-8")
+            ).decode("ascii")
+            handle.write(knowledge_id + "\t" + encoded + "\n")
     try:
         subprocess.run(
             ["docker", "cp", path, "WeKnora-postgres:/tmp/protocol_cards.tsv"],
@@ -516,10 +523,11 @@ def write_cards(env: dict[str, str], updates: list[tuple[str, dict[str, Any]]]) 
         )
         password = env.get("DB_PASSWORD", "")
         sql = """
-create temp table protocol_card_updates (id text primary key, metadata jsonb not null);
+create temp table protocol_card_updates (id text primary key, metadata text not null);
 \\copy protocol_card_updates from '/tmp/protocol_cards.tsv'
 update knowledges k
-set custom_metadata = coalesce(k.custom_metadata, '{}'::jsonb) || u.metadata
+set custom_metadata = coalesce(k.custom_metadata, '{}'::jsonb)
+  || convert_from(decode(u.metadata, 'base64'), 'UTF8')::jsonb
 from protocol_card_updates u
 where k.id = u.id;
 """
