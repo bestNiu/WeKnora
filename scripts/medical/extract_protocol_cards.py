@@ -513,6 +513,51 @@ def sample_size_audit(text: str, value: float | None) -> str:
     return "absent"
 
 
+def text_sample_size(text: str) -> float | None:
+    """Read a planned total straight out of the text.
+
+    The extraction prompt refuses to add up dose groups, which is right, but it
+    also returns null when a total IS stated ("计划入组 120 例") because the
+    sentence also looks like a cohort rule. This pattern recovers those cases
+    deterministically: the number is copied from the text, so it is grounded by
+    construction, and a 10-subject floor skips rules like "每个剂量组入组 3-6 例".
+    """
+    compact = text.replace(",", "")
+    patterns = (
+        r"(?:计划|拟|预计|共|总|将)\s*入组[^。；;\n]{0,15}?(\d{2,6})\s*(?:例|名|受试者|subjects?|patients?)",
+        r"入组[^。；;\n]{0,10}?(?:例数)?\s*(?:为|：|:)\s*(\d{2,6})",
+        r"样本量[^。；;\n]{0,10}?(\d{2,6})\s*(?:例|名|受试者|subjects?|patients?)",
+        r"(?:sample size|enrol(?:l)?ment|enrol(?:l)?)[^.;\n]{0,20}?(\d{2,6})",
+    )
+    for pattern in patterns:
+        for match in re.finditer(pattern, compact, re.IGNORECASE):
+            value = float(match.group(1))
+            if 10 <= value <= 100000:
+                return value
+    return None
+
+
+def apply_sample_size(card: dict[str, Any], text: str) -> dict[str, Any]:
+    """Audit the model's enrollment number, then recover an explicit total.
+
+    Order matters: an ungrounded number is dropped first (the fabricated case),
+    and only then does the text fallback look for a stated total. Both paths end
+    with a number that appears verbatim in the document.
+    """
+    audit = sample_size_audit(text, card.get("card_sample_size"))
+    if audit == "absent":
+        card["card_sample_size"] = None
+        if card.get("card_status") == "ok":
+            card["card_status"] = "low_quality"
+    if card.get("card_sample_size") is None:
+        recovered = text_sample_size(text)
+        if recovered is not None:
+            card["card_sample_size"] = recovered
+            audit = "ok"
+    card["card_sample_size_audit"] = audit
+    return card
+
+
 def normalize_card(raw: dict[str, Any], doc_file_name: str = "", doc_title: str = "") -> dict[str, Any]:
     card: dict[str, Any] = {}
     for key in CARD_KEYS:
@@ -728,14 +773,7 @@ def main() -> int:
             if not isinstance(meta, dict) or "card_prompt_version" not in meta:
                 continue
             card = normalize_existing_card(meta, doc)
-            chunks = load_chunks(env, doc["id"])
-            audit = sample_size_audit(
-                "\n".join(content for _, content in chunks), card.get("card_sample_size"))
-            card["card_sample_size_audit"] = audit
-            if audit == "absent":
-                card["card_sample_size"] = None
-                if card.get("card_status") == "ok":
-                    card["card_status"] = "low_quality"
+            apply_sample_size(card, "\n".join(content for _, content in load_chunks(env, doc["id"])))
             if card != meta:
                 changed += 1
                 if args.dry_run:
@@ -754,16 +792,7 @@ def main() -> int:
         prompt = build_prompt(doc, chunks)
         raw, usage = call_model(model, prompt, args.timeout)
         card = normalize_card(raw, doc.get("file_name", ""), doc.get("title", ""))
-        audit = sample_size_audit("\n".join(content for _, content in chunks),
-                                   card.get("card_sample_size"))
-        card["card_sample_size_audit"] = audit
-        if audit == "absent":
-            # The number is nowhere in the document: keeping it makes the agent
-            # answer with an invented enrollment. Drop it and let the agent fall
-            # back to read_document, which reports what the text actually says.
-            card["card_sample_size"] = None
-            if card.get("card_status") == "ok":
-                card["card_status"] = "low_quality"
+        apply_sample_size(card, "\n".join(content for _, content in chunks))
         card["card_prompt_version"] = args.prompt_version
         card["card_source_hash"] = doc.get("file_hash") or ""
         card["card_model"] = model.model_name
