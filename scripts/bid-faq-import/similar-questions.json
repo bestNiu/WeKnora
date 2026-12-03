@@ -1,0 +1,9 @@
+{
+  "description": "Optional hand-written paraphrases per source row. These are indexed as FAQ similar questions and are the intended fix when a paraphrase misses. Keep them semantically equivalent; do not use them as a place to put unrelated content.",
+  "by_source_row": {
+    "770": ["血液学毒性主要关注哪些指标？"],
+    "163": ["EDC 和 eDISC 有什么区别？"],
+    "769": ["医学团队怎么分工？"],
+    "773": ["患者血红蛋白降到 3 级怎么处理？"]
+  }
+}

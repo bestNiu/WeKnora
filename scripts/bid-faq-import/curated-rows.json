@@ -1,0 +1,31 @@
+{
+  "description": "Manually reviewed seed rows from docs/竞标问答题库.xlsx. The converter still re-checks the mechanical rules (has standard answer, quality good, question-like, answer >= 20 chars). Add/remove rows here and rerun convert.mjs; do not edit generated files.",
+  "source_sheet": "竞标问答题库",
+  "rows": [
+    1614,
+    770,
+    124,
+    163,
+    454,
+    839,
+    955,
+    772,
+    769,
+    773,
+    924,
+    816,
+    818,
+    842,
+    956,
+    564,
+    565,
+    566,
+    778,
+    777,
+    653,
+    951,
+    952,
+    953,
+    455
+  ]
+}
