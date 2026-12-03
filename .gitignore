@@ -69,3 +69,9 @@ roster-import.sql
 
 # 本地打补丁的二进制，勿提交
 WeKnora-patched
+
+# 竞标问答原始表格（内部资料，勿提交）
+docs/竞标问答题库.xlsx
+
+# 本地 pnpm 生成物，仓库用 package-lock.json
+frontend/pnpm-lock.yaml

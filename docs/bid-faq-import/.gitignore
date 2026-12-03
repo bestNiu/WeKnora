@@ -1,0 +1,7 @@
+# Derived from docs/竞标问答题库.xlsx and contains internal business content.
+# Keep locally for review/import; do not commit.
+*.json
+*.csv
+*.xlsx
+seed-review.md
+history-md/
