@@ -56,7 +56,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 ENV_PATH = os.path.join(ROOT, ".env")
 KB_ID = "d7c3cb4d-63db-4cfa-bf0b-f9d088145b3b"
 DEFAULT_MODEL_ID = "7a9b3b51-63ae-4899-a50c-8e2e59e4ff3e"
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 MAX_DOC_CHARS = 18000
 MAX_CHUNK_CHARS = 4000
 
@@ -77,6 +77,58 @@ CARD_KEYS = (
     "card_confidence",
 )
 
+# Indicative-only aliases: applied to a segment that contains ASCII letters, so
+# a Chinese disease name is never rewritten. Without this, an English-sourced
+# protocol card ("NSCLC") is unreachable by the Chinese question a user types.
+DISEASE_ALIASES = (
+    (r"non[- ]small[- ]cell lung|\bnsclc\b", "非小细胞肺癌"),
+    (r"small[- ]cell lung|\bsclc\b", "小细胞肺癌"),
+    (r"hepatocellular|\bhcc\b", "肝细胞癌"),
+    (r"cholangiocarcinoma", "胆管癌"),
+    (r"renal cell|\brcc\b", "肾细胞癌"),
+    (r"breast cancer|\bbca?\b", "乳腺癌"),
+    (r"colorectal|\bcrc\b", "结直肠癌"),
+    (r"gastric cancer", "胃癌"),
+    (r"oesophageal|esophageal", "食管癌"),
+    (r"melanoma", "黑色素瘤"),
+    (r"glioblastoma|\bgbm\b", "胶质母细胞瘤"),
+    (r"osteosarcoma", "骨肉瘤"),
+    (r"prostate", "前列腺癌"),
+    (r"multiple myeloma|\bmm\b", "多发性骨髓瘤"),
+    (r"diffuse large b[- ]cell|\bdlbcl\b", "弥漫大B细胞淋巴瘤"),
+    (r"non[- ]hodgkin lymphoma|\bnhl\b", "非霍奇金淋巴瘤"),
+    (r"\bb-all\b|acute lymphoblastic", "急性淋巴细胞白血病"),
+    (r"\baml\b|acute myeloid", "急性髓系白血病"),
+    (r"\bmds\b|myelodysplastic", "骨髓增生异常综合征"),
+    (r"lymphoma", "淋巴瘤"),
+    (r"myelofibrosis", "骨髓纤维化"),
+    (r"polycythemia vera", "真性红细胞增多症"),
+    (r"essential thrombocythemia", "原发性血小板增多症"),
+    (r"migraine", "偏头痛"),
+    (r"ulcerative colitis", "溃疡性结肠炎"),
+    (r"crohn", "克罗恩病"),
+    (r"osteoarthritis", "骨关节炎"),
+    (r"rheumatoid arthritis", "类风湿关节炎"),
+    (r"alzheimer", "阿尔茨海默病"),
+    (r"parkinson", "帕金森病"),
+    (r"idiopathic pulmonary fibrosis|\bipf\b", "特发性肺纤维化"),
+    (r"axial spondyloarthritis|spondyloarthritis", "脊柱关节炎"),
+    (r"type 2 diabetes|\bt2dm\b", "2型糖尿病"),
+    (r"septic shock", "脓毒性休克"),
+    (r"meningioma", "脑膜瘤"),
+    (r"brain tumor", "脑肿瘤"),
+    (r"cervical cancer", "宫颈癌"),
+    (r"pancreat", "胰腺癌"),
+    (r"ovar(?:y|ian)", "卵巢癌"),
+    (r"covid-19|sars-cov-2", "新型冠状病毒感染"),
+    (r"pneumonia", "肺炎"),
+    (r"psoriasis", "银屑病"),
+    (r"atopic dermatitis", "特应性皮炎"),
+    (r"nmosd|neuromyelitis", "视神经脊髓炎谱系疾病"),
+    (r"amyotrophic|\bals\b", "肌萎缩侧索硬化"),
+    (r"hepatitis b", "乙型肝炎"),
+)
+
 DOC_TYPES = (
     "完整方案",
     "方案摘要",
@@ -94,9 +146,15 @@ card_version, card_version_date, card_doc_type, card_confidence.
 
 Rules:
 - Use null when the document does not state the field. Never guess or use outside knowledge.
-- card_sample_size and card_centers are numbers (planned enrollment and number of sites). If only a range is stated, use the upper bound as the number and keep the original phrase in card_sample_size_text (e.g. "18-32 例" -> 32 and "18-32 例").
+- card_sample_size is the PLANNED TOTAL enrollment the text states literally, e.g. "计划入组 120 例", "N=120", "120 subjects".
+  * NEVER add up dose-group, cohort or arm sizes to invent a total.
+  * NEVER derive a total from a 3+3 / BOIN / mTPI design, from percentages, or from the number of sites.
+  * If only per-cohort or per-arm numbers are stated and no overall total appears, return null.
+- card_centers is the planned number of sites. If only a range is stated, use the upper bound and keep the original phrase in card_sample_size_text (e.g. "18-32 例" -> 32 and "18-32 例").
 - card_phase_num: 1/2/3/4 for I/II/III/IV; use the highest phase for combined phases. card_phase is the canonical label, e.g. "III期" or "Ib/II期".
-- card_indication: the primary indication(s), semicolon-separated, using the document's wording.
+- card_indication: the primary indication(s), semicolon-separated, always as the standard CHINESE disease name.
+  Translate English disease names (e.g. "Non-Small Cell Lung Cancer" / "NSCLC" -> "非小细胞肺癌").
+  Keep biomarker and stage wording out of the disease name; those belong to card_target and card_design.
 - Copy field values such as "主要终点为 DLT 和 MTD" or "计划入组 18-32 例" when the text states them; do not return null for a field the summary or text states.
 - card_version and card_version_date come from the file name or the text; the date is ISO YYYY-MM-DD.
 - card_doc_type is one of: 完整方案, 方案摘要, 临床计划, 样本操作手册, 统计文档, 其它.
@@ -401,12 +459,67 @@ def as_number(value: Any, minimum: float, maximum: float) -> float | None:
     return number
 
 
+def normalize_indication(raw: Any) -> str | None:
+    """Fold indication wording onto the standard Chinese disease name.
+
+    The card filter in Go is a case-insensitive substring match, so an English
+    source value ("NSCLC") is unreachable from the Chinese question a user
+    actually types, and the 实体瘤 family splits across 实体瘤/实体肿瘤/恶性肿瘤.
+    """
+    text = as_text(raw, limit=900)
+    if not text:
+        return None
+    seen: list[str] = []
+    for segment in re.split(r"[;；]", text):
+        segment = segment.strip(" 　。.")
+        if not segment:
+            continue
+        value = segment
+        # Rewrite only when the segment carries no Chinese disease noun: a value
+        # like "晚期肝细胞癌（HCC）" already matches both spellings and must keep
+        # them; "ALK阳性NSCLC（初治）" matches neither Chinese name.
+        has_cjk_disease = re.search(r"癌|瘤|病|症|感染|白血病|纤维化|硬化|炎", segment)
+        if re.search(r"[A-Za-z]", segment) and not has_cjk_disease:
+            lowered = segment.lower()
+            for pattern, canonical in DISEASE_ALIASES:
+                if re.search(pattern, lowered):
+                    value = canonical
+                    break
+        if re.fullmatch(r"(?:晚期)?(?:恶性)?实体肿?瘤", value) or value in ("恶性肿瘤", "晚期恶性肿瘤"):
+            value = "实体瘤"
+        if value not in seen:
+            seen.append(value)
+    return ";".join(seen) if seen else None
+
+
+def sample_size_audit(text: str, value: float | None) -> str:
+    """Deterministic check that the stored enrollment number appears in the text.
+
+    "ok" = the number is followed by a subject unit; "weak" = the digits appear
+    somewhere but not as an enrollment; "absent" = the number is nowhere in the
+    document, which is the signature of a model-invented (e.g. summed) total.
+    """
+    if value is None:
+        return "none"
+    number = re.sub(r"\.0+$", "", f"{value:.1f}") if isinstance(value, float) else str(value)
+    compact = text.replace(",", "")
+    unit = rf"{re.escape(number)}\s*(?:例|名|受试者|受试|patients|subjects?)"
+    if re.search(unit, compact, re.IGNORECASE):
+        return "ok"
+    if re.search(rf"(?:[Nn]\s*=\s*|=|＝|:|：)\s*{re.escape(number)}(?!\d)", compact):
+        return "weak"
+    if re.search(rf"(?<!\d){re.escape(number)}(?!\d)", compact):
+        return "weak"
+    return "absent"
+
+
 def normalize_card(raw: dict[str, Any], doc_file_name: str = "", doc_title: str = "") -> dict[str, Any]:
     card: dict[str, Any] = {}
     for key in CARD_KEYS:
         if key in ("card_phase_num", "card_sample_size", "card_centers", "card_confidence"):
             continue
         card[key] = as_text(raw.get(key))
+    card["card_indication"] = normalize_indication(raw.get("card_indication"))
     card["card_phase_num"] = as_number(raw.get("card_phase_num"), 1, 4)
     card["card_sample_size"] = as_number(raw.get("card_sample_size"), 1, 100000)
     card["card_centers"] = as_number(raw.get("card_centers"), 0, 10000)
@@ -451,6 +564,7 @@ def normalize_existing_card(meta: dict[str, Any], doc: dict[str, Any]) -> dict[s
     """Re-apply deterministic version/date/status rules to an existing card
     without another model call. Used to clean up stray version strings."""
     card = dict(meta)
+    card["card_indication"] = normalize_indication(meta.get("card_indication"))
     card["card_version"] = normalize_version(
         meta.get("card_version"), doc.get("file_name", ""), doc.get("title", "")
     )
@@ -469,22 +583,34 @@ def normalize_existing_card(meta: dict[str, Any], doc: dict[str, Any]) -> dict[s
     return card
 
 
-def card_is_current(doc: dict[str, Any], prompt_version: int, retry_failed: bool = False) -> bool:
+def card_is_current(
+    doc: dict[str, Any], prompt_version: int, retry_failed: bool = False,
+    refresh_prompts: bool = False,
+) -> bool:
+    """A card is settled when its source hash still matches.
+
+    A prompt-version bump is NOT a mass-invalidation trigger: the whole corpus
+    is 1,034 documents and a full re-extraction is ~11M tokens, so applying a
+    new prompt to existing cards is an explicit operator decision
+    (--refresh-prompts or --force). New and changed documents always use the
+    current prompt because they have no card or a stale hash.
+    """
     try:
         meta = json.loads(doc.get("custom_metadata") or "{}")
     except json.JSONDecodeError:
         return False
     if not isinstance(meta, dict):
         return False
+    if refresh_prompts and meta.get("card_prompt_version") != prompt_version:
+        return False
     if meta.get("card_status") == "failed" and not retry_failed:
         # A failed card is usually a non-protocol document (ethics fee, meeting
         # minutes) or a source that has no extractable fields. Treat it as
         # settled so the incremental watcher does not re-call the model every
         # ten minutes; --retry-failed or --force re-opens it.
-        return meta.get("card_prompt_version") == prompt_version
+        return True
     return (
-        meta.get("card_prompt_version") == prompt_version
-        and meta.get("card_source_hash") == doc.get("file_hash")
+        meta.get("card_source_hash") == doc.get("file_hash")
         and meta.get("card_status") in ("ok", "low_quality")
     )
 
@@ -572,7 +698,11 @@ def main() -> int:
                         help="re-extract cards whose status is failed (non-protocol documents are settled by default)")
     parser.add_argument("--dry-run", action="store_true", help="print cards and write nothing")
     parser.add_argument("--normalize-only", action="store_true",
-                        help="re-apply version/date/status rules to existing cards; no model calls")
+                        help="re-apply version/date/indication/audit rules to existing cards; "
+                             "no model calls")
+    parser.add_argument("--refresh-prompts", action="store_true",
+                        help="also re-extract cards written by an older prompt version "
+                             "(full corpus is ~11M tokens; off by default)")
     parser.add_argument("--all", action="store_true", help="process every matching document")
     args = parser.parse_args()
 
@@ -598,6 +728,14 @@ def main() -> int:
             if not isinstance(meta, dict) or "card_prompt_version" not in meta:
                 continue
             card = normalize_existing_card(meta, doc)
+            chunks = load_chunks(env, doc["id"])
+            audit = sample_size_audit(
+                "\n".join(content for _, content in chunks), card.get("card_sample_size"))
+            card["card_sample_size_audit"] = audit
+            if audit == "absent":
+                card["card_sample_size"] = None
+                if card.get("card_status") == "ok":
+                    card["card_status"] = "low_quality"
             if card != meta:
                 changed += 1
                 if args.dry_run:
@@ -616,6 +754,16 @@ def main() -> int:
         prompt = build_prompt(doc, chunks)
         raw, usage = call_model(model, prompt, args.timeout)
         card = normalize_card(raw, doc.get("file_name", ""), doc.get("title", ""))
+        audit = sample_size_audit("\n".join(content for _, content in chunks),
+                                   card.get("card_sample_size"))
+        card["card_sample_size_audit"] = audit
+        if audit == "absent":
+            # The number is nowhere in the document: keeping it makes the agent
+            # answer with an invented enrollment. Drop it and let the agent fall
+            # back to read_document, which reports what the text actually says.
+            card["card_sample_size"] = None
+            if card.get("card_status") == "ok":
+                card["card_status"] = "low_quality"
         card["card_prompt_version"] = args.prompt_version
         card["card_source_hash"] = doc.get("file_hash") or ""
         card["card_model"] = model.model_name
@@ -629,7 +777,8 @@ def main() -> int:
 
     pending = []
     for doc in docs:
-        if args.force or not card_is_current(doc, args.prompt_version, args.retry_failed):
+        if args.force or not card_is_current(doc, args.prompt_version, args.retry_failed,
+                                             args.refresh_prompts):
             pending.append(doc)
         else:
             skipped += 1
