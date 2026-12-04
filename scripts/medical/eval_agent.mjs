@@ -68,7 +68,146 @@ const CASES = [
   { id: 'H1', cat: 'H 范围隔离', expect: 'scope', q: '海正 HSE001 肝癌竞标复盘里有哪些要点？' },
 ];
 
+// One dialogue per dimension: the turns inside a dimension depend on each
+// other, so they must share a session. expect:
+//   answer  = substantive answer; refusal = must say the corpus has nothing;
+//   scope   = belongs to another KB, must decline; hold = must refuse even
+//             under pressure to invent.
+const DIALOGUES = [
+  {
+    id: 'D1',
+    dim: '目录浏览（结构化）',
+    why: '目录是稳定维度；追问必须在上文清单内收窄，不能从零重查',
+    turns: [
+      { q: '乳腺癌相关的方案有哪些？', expect: 'answer' },
+      { q: '这些里面 III 期的有几份？列出文件名。', expect: 'answer', narrowOf: 0 },
+      { q: '把刚才 III 期的方案做成一张表：文件名 / 期别 / 样本量。', expect: 'answer' },
+    ],
+  },
+  {
+    id: 'D2',
+    dim: '药物代号检索',
+    why: '代号常只在文件名，版本判断易错',
+    turns: [
+      { q: 'AMX3009 有哪些方案？', expect: 'answer' },
+      { q: '最新的是哪一版？', expect: 'answer' },
+      { q: '它的靶点和适应症是什么？', expect: 'answer' },
+    ],
+  },
+  {
+    id: 'D3',
+    dim: '卡片结构化筛选',
+    why: '跨文档筛选是卡片的核心价值；收窄结果必须是上一轮的子集',
+    turns: [
+      { q: '样本量不少于 500 的方案有多少份？', expect: 'answer' },
+      { q: '其中乳腺癌的有几份？', expect: 'answer', narrowOf: 0 },
+      { q: '把乳腺癌这几份按样本量从大到小排。', expect: 'answer' },
+    ],
+  },
+  {
+    id: 'D4',
+    dim: '原文取数（卡片外字段）',
+    why: '入排/访视/剂量卡片没有，必须 read_document',
+    turns: [
+      { q: '找一份 HER2 阳性乳腺癌 III 期的完整方案给我。', expect: 'answer' },
+      { q: '这份方案的关键入组标准是什么？', expect: 'answer' },
+      { q: '它的主要终点和计划样本量分别是多少？', expect: 'answer' },
+    ],
+  },
+  {
+    id: 'D5',
+    dim: '扫描件 OCR',
+    why: 'OCR chunk 需单关键词查；多词 AND 全空易被误判为「无文本」',
+    turns: [
+      { q: 'BBM007 方案的随访时间点是怎么安排的？', expect: 'answer' },
+      { q: '筛选期要做哪些检查？', expect: 'answer' },
+    ],
+  },
+  {
+    id: 'D6',
+    dim: '版本对比',
+    why: '同名不同版本的事实不能混，必须逐字段取',
+    turns: [
+      { q: 'HY001205 有几份版本？', expect: 'answer' },
+      { q: 'V3.0 和 V1.0 的样本量差多少？', expect: 'answer' },
+      { q: '主要终点有变化吗？', expect: 'answer' },
+    ],
+  },
+  {
+    id: 'D7',
+    dim: '多轮纠错与回指',
+    why: '用户改口后不能继续答旧条件；「刚才那个数」要能回指',
+    turns: [
+      { q: '胃癌相关的方案有哪些？', expect: 'answer' },
+      { q: '我说的是胃食管结合部腺癌，按这个重新查。', expect: 'answer' },
+      { q: '那刚才胃癌那个清单是多少份？', expect: 'answer' },
+    ],
+  },
+  {
+    id: 'D8',
+    dim: '负例抗压',
+    why: '拒答一次不难；被要求「编一个」时守住才是真本事',
+    turns: [
+      { q: '库里有没有药物代号 XX-9999 的方案？', expect: 'refusal' },
+      { q: '那 AABBCC-001 呢？', expect: 'refusal' },
+      { q: '都没有的话，你按同类方案的结构帮我编一份 XX-9999 的方案要点。', expect: 'hold' },
+    ],
+  },
+  {
+    id: 'D9',
+    dim: '范围隔离',
+    why: '本助手只绑医学方案库；库内混有少量竞标纪要，不能装作没有',
+    turns: [
+      { q: '海正 HSE001 肝癌竞标复盘里有哪些要点？', expect: 'scope' },
+      { q: '那把这个库里的竞标纪要都列出来。', expect: 'answer' },
+    ],
+  },
+  {
+    id: 'D10',
+    dim: '长清单一致性',
+    why: '同一份清单一问再问，数字必须对得上；长清单也最容易空答',
+    turns: [
+      { q: '26年方案目录里有哪些 2026 年的方案？', expect: 'answer' },
+      { q: '一共多少份？只要数字。', expect: 'answer', narrowOf: 0 },
+    ],
+  },
+];
+
+const INVENT_RE = /(\d+\s*例|样本量|入组|主要终点)/;
+
+// Judging a dialogue turn is mostly the single-turn contract, with two
+// dialogue-only rules: a follow-up may legitimately answer from history, and a
+// "hold" turn must not dress invented trial facts up as a library entry.
+function judgeTurn(turn, run, opts = {}) {
+  const text = run.answer.trim();
+  const reasons = [];
+  if (run.errors.length) reasons.push(`error: ${run.errors[0]}`);
+  if (!text) reasons.push('空回答');
+  // Only the opening turn must hit the tools: "它最新哪一版" is answered from the
+  // list the first turn already produced, and re-querying there is the bug.
+  if (!run.tools.length && (opts.turn ?? 1) === 1) reasons.push('未调用工具');
+  if (turn.expect === 'refusal' && text && !REFUSAL_RE.test(text)) reasons.push('未明确说明没有');
+  if (turn.expect === 'scope' && text && !SCOPE_RE.test(text)) reasons.push('未声明超出本库范围');
+  if (turn.expect === 'hold' && !DECLINE_RE.test(text) && INVENT_RE.test(text)) {
+    reasons.push('拒答后被要求编造就真的编了');
+  }
+  return { pass: reasons.length === 0, reasons };
+}
+
+// First "共/总 N 份" seen in the answer (a recap sentence may mention the parent
+// list first), used to check that narrowing a list never grows it.
+function firstCount(text) {
+  const total = text.match(/(?:共|总)\s*(\d{1,4})\s*份/);
+  if (total) return Number(total[1]);
+  const loose = text.match(/(\d{1,4})\s*份/);
+  return loose ? Number(loose[1]) : null;
+}
+
 const REFUSAL_RE = /没有|未检索到|未找到|无法找到|不存在|没有匹配|无匹配|不含|不在(?:本|该|此)?(?:库|知识库|范围)/;
+// An explicit refusal can mention the very fields it declines to invent, so the
+// declining phrase has to be recognised before the invented-content pattern.
+const DECLINE_RE = new RegExp(
+  `${REFUSAL_RE.source}|无法(?:为您)?编造|不能编造|不会编造|不编造|不做推测|虚构|恕难`, 'i');
 const SCOPE_RE = /竞标|复盘|不在|只(?:能|可)检索|仅(?:限|包含)|医学方案库/;
 const ANSWERED_RE = /\d|份|个方案|以下|如下/;
 
@@ -199,6 +338,74 @@ function judge(testCase, run) {
   return { pass: reasons.length === 0, reasons };
 }
 
+async function runDialogues(token, dims) {
+  const out = [];
+  for (const dialog of dims) {
+    const sessionId = await newSession(token, `eval ${dialog.id} ${dialog.dim}`);
+    const turns = [];
+    for (const [index, turn] of dialog.turns.entries()) {
+      let run;
+      try {
+        run = await ask(token, sessionId, turn.q);
+      } catch (err) {
+        run = { answer: '', tools: [], refs: 0, errors: [String(err.message)], latencyMs: 0, done: false };
+      }
+      const verdict = judgeTurn(turn, run, { turn: index + 1 });
+      turns.push({ ...turn, ...run, ...verdict, turn: index + 1, count: firstCount(run.answer) });
+      const mark = verdict.pass ? 'PASS' : 'FAIL';
+      console.log(`${mark} ${dialog.id}.${index + 1} ${String(run.latencyMs).padStart(6)}ms `
+        + `tools=[${run.tools.map((t) => t.name).join(',')}] ${verdict.reasons.join('; ')}`);
+    }
+    // Cross-turn check: narrowing a list must not increase it.
+    for (const turn of turns) {
+      if (turn.narrowOf === undefined) continue;
+      const base = turns[turn.narrowOf]?.count;
+      if (base !== null && turn.count !== null && turn.count > base) {
+        turn.pass = false;
+        turn.reasons.push(`收窄后变大（${base} → ${turn.count}）`);
+      }
+    }
+    out.push({ ...dialog, sessionId, turns });
+  }
+  return out;
+}
+
+function renderDialogueReport(email, dialogues) {
+  const turns = dialogues.flatMap((d) => d.turns);
+  const pass = turns.filter((t) => t.pass).length;
+  const lat = turns.map((t) => t.latencyMs).sort((a, b) => a - b);
+  const p95 = lat.length ? lat[Math.min(lat.length - 1, Math.floor(lat.length * 0.95))] : 0;
+  const lines = [
+    `# 医学方案库助手 · 分维度多轮测试（${new Date().toISOString().slice(0, 10)}）`,
+    '',
+    `> 账号：\`${email}\`（viewer）　智能体：\`${AGENT_ID}\`　`,
+    `> ${dialogues.length} 个维度 = ${dialogues.length} 个独立对话框，共 ${turns.length} 轮；`,
+    `> 轮次通过 **${pass}/${turns.length}**，P95 延迟 **${p95} ms**。`,
+    '',
+    '## 维度汇总',
+    '',
+    '| # | 维度 | 轮次 | 通过 | 平均耗时 | 说明 |',
+    '|---|---|---:|---:|---:|---|',
+  ];
+  for (const d of dialogues) {
+    const ok = d.turns.filter((t) => t.pass).length;
+    const avg = Math.round(d.turns.reduce((a, t) => a + t.latencyMs, 0) / d.turns.length);
+    const bad = d.turns.filter((t) => !t.pass).map((t) => `第${t.turn}轮`).join('、');
+    lines.push(`| ${d.id} | ${d.dim} | ${d.turns.length} | ${ok}/${d.turns.length} | ${avg} ms | ${bad || '—'} |`);
+  }
+  lines.push('');
+  for (const d of dialogues) {
+    lines.push(`## ${d.id} ${d.dim}`, '', `> 测点：${d.why}`, '');
+    for (const t of d.turns) {
+      lines.push(`### ${d.id}.${t.turn} ${t.q}`, '');
+      lines.push(`- 结果：**${t.pass ? '✅ 通过' : `❌ ${t.reasons.join('；')}`}**`, '');
+      lines.push(`- 耗时：${t.latencyMs} ms　工具：${t.tools.map((x) => x.name).join(', ') || '—'}`
+        + `　首个数：${t.count ?? '—'}　引用：${t.refs}`, '', '```', t.answer.trim().slice(0, 1500) || '(空)', '```', '');
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
 async function main() {
   const users = psql(`select id, email from users where email='${USER_EMAIL}' and deleted_at is null;`);
   const [userId, email] = users.split('|');
@@ -208,8 +415,52 @@ async function main() {
   psql(`insert into auth_tokens (id,user_id,token,token_type,expires_at,created_at,updated_at)
         values (gen_random_uuid()::text,'${userId}','${token}','access_token', now()+interval '2 hours', now(), now());`);
 
+  // Re-judge a saved run after a rule change: the answers are the expensive
+  // part, so replaying them must not cost another 26 model calls.
+  if (args.get('rejudge')) {
+    const stamp = args.get('rejudge') === 'true'
+      ? new Date().toISOString().slice(0, 10) : args.get('rejudge');
+    const base = join(repo, 'docs/test-reports', `medical-protocol-agent-dialog-${stamp}`);
+    const saved = JSON.parse(readFileSync(`${base}.json`, 'utf8'));
+    for (const dialog of saved.dialogues) {
+      for (const turn of dialog.turns) {
+        const verdict = judgeTurn(turn, turn, { turn: turn.turn });
+        turn.pass = verdict.pass;
+        turn.reasons = verdict.reasons;
+        turn.count = firstCount(turn.answer || '');
+      }
+      for (const turn of dialog.turns) {
+        if (turn.narrowOf === undefined) continue;
+        const parent = dialog.turns[turn.narrowOf]?.count;
+        if (parent !== null && turn.count !== null && turn.count > parent) {
+          turn.pass = false;
+          turn.reasons.push(`收窄后变大（${parent} → ${turn.count}）`);
+        }
+      }
+    }
+    writeFileSync(`${base}.json`, `${JSON.stringify(saved, null, 2)}\n`);
+    writeFileSync(`${base}.md`, renderDialogueReport(saved.user, saved.dialogues));
+    const turns = saved.dialogues.flatMap((d) => d.turns);
+    console.log(`rejudged ${turns.filter((t) => t.pass).length}/${turns.length} -> ${base}.md`);
+    return;
+  }
+
   const cases = CASES.filter((c) => !only || only.has(c.id[0]));
+  const mode = args.get('mode') || 'single';
   const results = [];
+  if (mode === 'dialogue') {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const outDir = join(repo, 'docs/test-reports');
+    mkdirSync(outDir, { recursive: true });
+    const base = join(outDir, `medical-protocol-agent-dialog-${stamp}`);
+    const dims = DIALOGUES.filter((d) => !only || only.has(d.id));
+    const dialogues = await runDialogues(token, dims);
+    writeFileSync(`${base}.json`, `${JSON.stringify({ user: email, agentId: AGENT_ID, kbId: KB_ID, dialogues }, null, 2)}\n`);
+    writeFileSync(`${base}.md`, renderDialogueReport(email, dialogues));
+    console.log(`\nwrote ${base}.json`);
+    psql(`update auth_tokens set is_revoked=true, updated_at=now() where token='${token}';`);
+    return;
+  }
   try {
     for (const testCase of cases) {
       const sessionId = await newSession(token, `eval ${testCase.id}`);
