@@ -54,6 +54,8 @@ export const DOMAIN_BY_NAMESPACE: Readonly<Record<string, LocaleDomain>> = {
   tenant: 'auth',
   tenantMember: 'auth',
   tenantInvitation: 'auth',
+  // Member visibility lists shared by knowledge bases and agents.
+  memberAccess: 'auth',
   platformApiKeys: 'auth',
   organization: 'auth',
 
@@ -69,6 +71,7 @@ export const DOMAIN_BY_NAMESPACE: Readonly<Record<string, LocaleDomain>> = {
 
   // agents, agent editor, streaming timeline & automations
   agent: 'agent',
+  agentAccess: 'agent',
   agentEditor: 'agent',
   agentStream: 'agent',
   agentSettings: 'agent',

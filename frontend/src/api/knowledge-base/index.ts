@@ -2,6 +2,7 @@ import { get, post, put, patch, del, postUpload, getDown } from "../../utils/req
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess';
 import type { AuditLog, AuditOutcome, ListAuditLogResponse } from '@/api/tenant/audit-log';
 import { buildListKnowledgeFilesQuery } from './knowledgeFileListQuery';
+import { buildKBAccessQuery, type KBAccessQueryParams } from './kbAccessQuery';
 import { withKnowledgeReadContext, type KnowledgeReadOptions } from './knowledgeReadOptions';
 export type { KnowledgeReadOptions } from './knowledgeReadOptions';
 
@@ -724,13 +725,9 @@ export interface KBAccessRiskMember {
  */
 export function getKnowledgeBaseAccess(
   id: string,
-  params?: { q?: string; page?: number; page_size?: number },
+  params?: KBAccessQueryParams,
 ) {
-  const u = new URLSearchParams()
-  if (params?.q) u.set('q', params.q)
-  if (params?.page) u.set('page', String(params.page))
-  if (params?.page_size) u.set('page_size', String(params.page_size))
-  const qs = u.toString()
+  const qs = buildKBAccessQuery(params)
   return get(`/api/v1/knowledge-bases/${id}/access${qs ? `?${qs}` : ''}`)
 }
 
